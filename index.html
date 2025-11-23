@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aigram Messenger</title>
+    <style>
+        /* Стили (Тёмная тема) */
+        :root { --bg: #121212; --panel: #1e1e1e; --primary: #bb86fc; --text: #e0e0e0; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+        
+        /* Единый контейнер */
+        #app { width: 100%; height: 100%; display: flex; flex-direction: column; }
+
+        /* Экран входа */
+        .auth-container { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .auth-box { background: var(--panel); padding: 30px; border-radius: 10px; text-align: center; border: 1px solid #333; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        input { display: block; width: 250px; padding: 10px; margin: 10px 0; background: #2c2c2c; border: 1px solid #333; color: white; border-radius: 5px; outline: none; }
+        button { padding: 10px 20px; background: var(--primary); color: #000; font-weight: bold; border: none; border-radius: 5px; cursor: pointer; width: 100%; margin-top: 5px; transition: 0.2s; }
+        button:hover { opacity: 0.9; }
+        .switch-btn { background: none; color: var(--primary); text-decoration: underline; margin-top: 10px; font-size: 0.9em; }
+
+        /* Чат */
+        header { padding: 15px; background: var(--panel); border-bottom: 1px solid #333; display: flex; justify-content: space-between; align-items: center; }
+        #user-display { font-weight: bold; color: var(--primary); }
+        
+        #messages { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; }
+        
+        .msg { max-width: 75%; padding: 12px; border-radius: 12px; position: relative; word-wrap: break-word; animation: fadeIn 0.2s; }
+        .msg.mine { align-self: flex-end; background: var(--primary); color: #000; border-bottom-right-radius: 2px; }
+        .msg.others { align-self: flex-start; background: var(--panel); border-bottom-left-radius: 2px; }
+        .msg-author { font-size: 0.75em; opacity: 0.7; margin-bottom: 4px; display: block; }
+        
+        /* Медиа */
+        .msg img { max-width: 200px; border-radius: 5px; margin-top: 5px; }
+        .msg audio { width: 200px; margin-top: 5px; filter: invert(1); }
+
+        /* Панель ввода */
+        .controls { padding: 15px; background: var(--panel); display: flex; gap: 10px; align-items: center; border-top: 1px solid #333; }
+        #msg-input { flex: 1; margin: 0; }
+        .icon-btn { width: 40px; padding: 0; font-size: 1.2em; background: #333; color: white; }
+        .recording { background: #cf6679 !important; animation: pulse 1s infinite; }
+
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes pulse { 50% { opacity: 0.5; } }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <div class="auth-container" id="auth-screen">
+        <div class="auth-box">
+            <h2 id="auth-title">Вход</h2>
+            <input type="email" id="email" placeholder="Email">
+            <input type="password" id="password" placeholder="Пароль (мин. 6 символов)">
+            <button onclick="handleAuth()" id="auth-action-btn">Войти</button>
+            <button class="switch-btn" onclick="toggleAuthMode()">Нет аккаунта? Регистрация</button>
+            <p id="auth-error" style="color: #cf6679; font-size: 0.8em; margin-top: 10px;"></p>
+        </div>
+    </div>
+
+    <header id="chat-header" style="display:none;">
+        <span>Aigram <small>v1.0</small></span>
+        <div>
+            <span id="user-display"></span>
+            <button onclick="logout()" style="width: auto; padding: 5px 10px; font-size: 0.8em; background: #333; color: #fff; margin-left: 10px;">Выйти</button>
+        </div>
+    </header>
+
+    <div id="messages"></div>
+
+    <div class="controls" id="chat-controls" style="display:none;">
+        <button class="icon-btn" onclick="document.getElementById('file-input').click()">📎</button>
+        <input type="file" id="file-input" hidden accept="image/*">
+        
+        <input type="text" id="msg-input" placeholder="Сообщение...">
+        
+        <button class="icon-btn" id="mic-btn" onclick="toggleRecord()">🎤</button>
+        <button class="icon-btn" style="background: var(--primary); color: #000;" onclick="sendMessage()">➤</button>
+    </div>
+</div>
+
+<script type="module">
+    // ТВОИ НАСТРОЙКИ С КАРТИНКИ
+    const firebaseConfig = {
+        apiKey: "AIzaSyDsKCYPxB0qHIrJiZcS3DtuwdHxPIzVQ1g",
+        authDomain: "aigram-9876f.firebaseapp.com",
+        projectId: "aigram-9876f",
+        storageBucket: "aigram-9876f.firebasestorage.app",
+        messagingSenderId: "874205119670",
+        appId: "1:874205119670:web:afb50451463c85bca11217",
+        measurementId: "G-JMV5K79G04"
+    };
+
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
+    import { getFirestore, collection, addDoc, query, orderBy, limit, onSnapshot } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
+
+    // Инициализация
+    let app, auth, db;
+    try {
+        app = initializeApp(firebaseConfig);
+        auth = getAuth(app);
+        db = getFirestore(app);
+    } catch (e) {
+        console.error("Ошибка инициализации Firebase:", e);
+        alert("Ошибка подключения к базе данных. Проверьте консоль.");
+    }
+
+    let currentUser = null;
+    let isRegistering = false;
+
+    // UI Элементы
+    const authScreen = document.getElementById('auth-screen');
+    const chatHeader = document.getElementById('chat-header');
+    const chatControls = document.getElementById('chat-controls');
+    const msgsDiv = document.getElementById('messages');
+
+    // --- АВТОРИЗАЦИЯ ---
+    window.toggleAuthMode = () => {
+        isRegistering = !isRegistering;
+        document.getElementById('auth-title').innerText = isRegistering ? "Регистрация" : "Вход";
+        document.getElementById('auth-action-btn').innerText = isRegistering ? "Зарегистрироваться" : "Войти";
+        document.querySelector('.switch-btn').innerText = isRegistering ? "Есть аккаунт? Войти" : "Нет аккаунта? Регистрация";
+    };
+
+    window.handleAuth = async () => {
+        const email = document.getElementById('email').value;
+        const pass = document.getElementById('password').value;
+        const errBox = document.getElementById('auth-error');
+        
+        try {
+            if (isRegistering) {
+                await createUserWithEmailAndPassword(auth, email, pass);
+            } else {
+                await signInWithEmailAndPassword(auth, email, pass);
+            }
+            errBox.innerText = "";
+        } catch (error) {
+            let msg = error.message;
+            if(msg.includes("auth/email-already-in-use")) msg = "Этот Email уже занят!";
+            if(msg.includes("auth/weak-password")) msg = "Пароль слишком простой (нужно 6+ символов)";
+            if(msg.includes("auth/wrong-password")) msg = "Неверный пароль";
+            if(msg.includes("auth/user-not-found")) msg = "Пользователь не найден";
+            errBox.innerText = msg;
+        }
+    };
+
+    window.logout = () => signOut(auth);
+
+    // Слушатель состояния входа
+    onAuthStateChanged(auth, (user) => {
+        currentUser = user;
+        if (user) {
+            authScreen.style.display = 'none';
+            chatHeader.style.display = 'flex';
+            chatControls.style.display = 'flex';
+            document.getElementById('user-display').innerText = user.email.split('@')[0];
+            loadMessages();
+        } else {
+            authScreen.style.display = 'flex';
+            chatHeader.style.display = 'none';
+            chatControls.style.display = 'none';
+            msgsDiv.innerHTML = '';
+        }
+    });
+
+    // --- ЧАТ И СООБЩЕНИЯ ---
+    function loadMessages() {
+        const q = query(collection(db, "messages"), orderBy("createdAt", "desc"), limit(50));
+        onSnapshot(q, (snapshot) => {
+            msgsDiv.innerHTML = "";
+            const msgs = [];
+            snapshot.forEach(doc => msgs.push(doc.data()));
+            msgs.reverse().forEach(renderMessage);
+            msgsDiv.scrollTop = msgsDiv.scrollHeight;
+        });
+    }
+
+    function renderMessage(data) {
+        const div = document.createElement('div');
+        div.className = `msg ${data.uid === currentUser.uid ? 'mine' : 'others'}`;
+        
+        let content = `<div>${escapeHtml(data.text)}</div>`;
+        
+        // Если есть файл (Base64)
+        if (data.file) {
+            if (data.fileType && data.fileType.startsWith('image/')) {
+                content += `<img src="${data.file}">`;
+            } else if (data.fileType && data.fileType.startsWith('audio/')) {
+                content += `<audio controls src="${data.file}"></audio>`;
+            }
+        }
+
+        div.innerHTML = `<span class="msg-author">${data.user}</span>${content}`;
+        msgsDiv.appendChild(div);
+    }
+
+    window.sendMessage = async (fileData = null, fileType = null) => {
+        const input = document.getElementById('msg-input');
+        const text = input.value;
+
+        if (!text && !fileData) return;
+
+        try {
+            await addDoc(collection(db, "messages"), {
+                text: text,
+                user: currentUser.email.split('@')[0],
+                uid: currentUser.uid,
+                createdAt: Date.now(),
+                file: fileData,
+                fileType: fileType
+            });
+            input.value = "";
+        } catch (e) {
+            console.error("Ошибка отправки: ", e);
+            alert("Ошибка отправки сообщения. Возможно, вы не включили базу данных в Firebase Console.");
+        }
+    };
+
+    // Защита от XSS
+    function escapeHtml(text) {
+        return text ? text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : "";
+    }
+
+    // --- ЗАГРУЗКА ФАЙЛОВ (Base64) ---
+    document.getElementById('file-input').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        
+        if (file.size > 800000) { 
+            alert("Файл слишком большой! Лимит ~0.8 МБ для этой версии.");
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            sendMessage(ev.target.result, file.type);
+        };
+        reader.readAsDataURL(file);
+    });
+
+    // --- ГОЛОСОВЫЕ ---
+    let mediaRecorder;
+    let audioChunks = [];
+    let isRecording = false;
+
+    window.toggleRecord = async () => {
+        const btn = document.getElementById('mic-btn');
+        
+        if (!isRecording) {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(stream);
+                mediaRecorder.start();
+                isRecording = true;
+                btn.classList.add('recording');
+                
+                mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+                mediaRecorder.onstop = () => {
+                    const blob = new Blob(audioChunks, { type: 'audio/webm' });
+                    const reader = new FileReader();
+                    reader.readAsDataURL(blob);
+                    reader.onloadend = () => {
+                        sendMessage(reader.result, 'audio/webm');
+                        audioChunks = [];
+                    };
+                };
+            } catch (e) { alert("Нужен доступ к микрофону!"); }
+        } else {
+            mediaRecorder.stop();
+            isRecording = false;
+            btn.classList.remove('recording');
+        }
+    };
+</script>
+</body>
+</html>
